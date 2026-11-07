@@ -1,0 +1,64 @@
+# CYD 포토 프레임 프로젝트 요약 (새 대화 시작용)
+
+## 0. 새 대화에서 먼저 할 말
+"아래는 내가 ESP32 CYD로 만든 포토 슬라이드쇼 펌웨어(CKPC Didimdol Frame, 현재 v2.33)의 요약이다. 이 구조를 전제로 이어서 작업해 줘. 답변은 한국어로. 소스는 내가 가진 사본에 덮어쓰니, 바뀐 파일만 zip으로 줘."
+(소스 파일을 같이 첨부하면 정확도가 훨씬 올라갑니다.)
+
+## 1. 하드웨어 / 환경
+- 보드: ESP32-2432S028 "CYD" 2.8", 320x240, ILI9341_2, PSRAM 없음
+- PlatformIO 환경 이름 `cyd28`, 시리얼 115200, 포트 예: COM6
+- SD 카드: 루트 폴더에 사진 약 1만 5천 장 (루트 항목 약 3만 6천 개, 약 1.1MB 분량의 디렉터리)
+- 사용자: Windows(PowerShell 5, `&&` 불가), 앨버타 시간대 America/Edmonton (TZ "MDT6"), 한국어로 소통
+- 라이브러리: TFT_eSPI, JPEGDEC, SdFat 2.3.1(FsBaseFile에 getSFN 없음 → getName 사용), Preferences(NVS), HTTPClient/WiFiClientSecure(setInsecure)
+- 사용자가 직접 관리하는 파일(전달하지 않음): gfx.h, photo_fit.h, logo_data.h
+- 전달 방식: 바뀐 소스 13개를 zip(`update_vX_YY.zip`)으로 보내면 src에 덮어쓴다 (app.h gfx.cpp main.cpp net.cpp photos.cpp photos.h settings.cpp touch.cpp ui.cpp weather.cpp sysinfo.cpp pet.cpp quote.cpp). **fortune.cpp는 삭제됨(quote.cpp로 이름 변경)**.
+
+## 2. 핵심 기능 (모두 구현됨)
+- 슬라이드쇼: 효과(Cut/Dissolve/Blinds/Wipe/Mix), 간격, Fit(Whole/Height), Shuffle, 일시정지, 좌/우/중앙 터치 영역(이전/다음/시계·일시정지·효과), 0.7초 길게 누르면 설정 메뉴
+- 시계/날씨 오버레이: 사진의 검은 여백(위·아래 28px 이상, 좌우 46px 이상)에만 표시. 설정 Clock(Off/BL/BR/TL/TR)과 연동. 여백이 좌우이면 왼쪽에 시간·날짜, 오른쪽에 날씨
+- 날씨: Open-Meteo(+도시 지오코딩), 30분마다, 실패 시 5분 후 재시도, 날씨 아이콘(낮 태양/밤 달 위상), is_day 사용, 마지막 값 NVS 저장
+- 공용 WiFi 로그인 페이지("Yes, I agree" 등) 자동 동의, 저장된 WiFi 목록 기억
+- Night(야간): Off/Clock/Dark(화면 끔). Night Clock은 번인 방지(깜빡임, 무작위 위치, 색 순환), 12h/24h, 날짜·날씨 표시, 조도에 따른 밝기
+- 조도 센서(Light Sensor): Auto이면 백라이트가 12%(어두움)~Bright 설정, 야간 8%~Bright. 기본 dark 400 / bright 1500, 보정 화면 있음. 로그 줄 `up ... light ... [dark / bright, auto, night]`
+- 추억(Memory): 파일 이름의 날짜(YYYYMMDD)로 "N years ago today" 사진을 첫 슬라이드로. 같은 날 → ±7일 → ±28일 → 무작위. 배경 디렉터리 스캔, 결과는 NVS에 하루 단위로 캐시, 타임머신 배지 표시
+- Desk Mascot(pet.cpp): Off/Cat/Dog/Mix/Rabbit/Chick, Mascot Every 10~60분(10분 단위, 분이 N의 배수일 때). 걷기/달리기/깡충/두리번/낮잠/왕복 6가지 동작을 무작위. 하단 56px 무대에서 약 10초, 터치하면 종료 후 사진 다시 그림
+- Quote(quote.cpp): SD의 `quotes` 폴더 안 `quotes.txt`(UTF-8, 한 줄 한 명언, `#` 주석, `text | 작가`)와 `quotes.fnt`(자체 CYF1 비트맵 폰트). 부팅 시 logo.jpg 2초 → 로고 아래에 명언(상단 띠에 시간·날짜·날씨) 약 4초 → 첫 사진. Night에서 깰 때와 Quote Every(Off, 10~60분)마다 사진 하단에 표시(20초). 임의 바이트 오프셋으로 한 줄을 고름(줄 수를 세지 않음)
+- Info 화면 2쪽: 1쪽 버전·터치·날씨·SD 사진 수·IP·WiFi·조도 등 / 2쪽 CPU·부하·가동시간·메모리·플래시·SD 용량·사용량·인터넷 속도. 줄 단위 캐시로 깜빡임 방지. SD 사용량 계산 중 "Please wait..." 점 애니메이션(별도 태스크)
+- 설정 메뉴 3쪽 (쪽당 8버튼):
+  - 1쪽: Speed, Effect, Clock, Time, Bright, WiFi setup, Web setup, Info
+  - 2쪽: Sleep(야간 시작), Flip(회전), Wake(야간 끝), Night, Zone
+  - 3쪽: Fit, Light Sensor, Shuffle, Memory, Desk Mascot, Mascot Every, Quote, Quote Every
+
+## 3. 코드 구조 (파일별 역할 / 주요 함수)
+- app.h: `FW_VERSION`, `struct Settings`(speedSec, transition, clock, clock24, bright, autoBright, ldrDark/ldrBright, night 관련, memory, pet, petEvery, quote, quoteEvery, wxCity/wxLat/wxLon …), 모듈 간 선언(`gfxQuoteTop`, `gfxMemoryBadge`, `quoteDraw(int bottomMargin)`, `petPlay(hour, minute, kind)`, `weatherLoadSaved`, `sysinfo*`, `photosCard*`)
+- main.cpp: `setup()`(sysinfoBegin → settingsLoad → weatherLoadSaved → gfxBegin → 로고 → netBegin → photosBegin → 로고 2초 → 명언 → 첫 사진), `loop()`(netLoop, lightLoop, 야간 전환, 터치, 날씨 갱신, `photosCountStep`/`photosMemoryStep`, 마스코트·명언 주기, 시계 갱신), `brightTarget()`, `barRoom()`, `showPhoto/showMemory/showQuote/redraw/toast/enterNight/leaveNight`
+- gfx.cpp: 사진 표시·전환 효과, `barLine`/`gfxClockOverlay`/`sideBars`, `gfxQuoteTop`, `gfxMemoryBadge`, 달 위상/날씨 아이콘, `gfxNightClock`, 밝기(`gfxBrightnessTick/Now`)
+- photos.cpp/.h: SD 마운트, 사진 순회/셔플(`photosNext/Prev`), 사진 수 세기(`photosCountStep`, 한 번에 10개), 추억 스캔(`photosMemoryStep/Ready/Take/Rearm`, `photosJumpTo`), 카드 정보(`photosCardInfo/Usage`), 루트 파일 열기(`photosOpenRootFile`, NVS "cydroot" 슬롯 캐시), **`photosOpenQuoteFile`**(quotes 폴더 우선)
+- quote.cpp: 폰트(`fontOpen`, RAM 인덱스, 글리프 캐시), `quotePick()`, `quoteDraw()`(밴드, 줄바꿈 최대 6줄, 작가 줄)
+- pet.cpp: 16x12 스프라이트 4종(CAT/DOG/RAB/CHK 각 A/B/Z), `moveTo/stay/petPlay`
+- weather.cpp: `weatherFetch`, `portalOpen`(동의 버튼 자동 클릭), NVS "cydwx"
+- net.cpp: WiFi 목록/연결, 웹 설정 포털(`portalRun`), `netBegin/netLoop/netStatusText`
+- settings.cpp: NVS "cydshuf" 저장/로드 (`settingsLoad/Save`; 주의: Quote 설정의 저장 키는 "fort2")
+- touch.cpp: 제스처(`touchPoll`, G_TAP …), 터치 영역
+- ui.cpp: 설정 메뉴(ITEMS 21, PAGES 3, `LAYOUT`), `uiInfo`, `infoLines/infoLines2`, 조도 보정 `uiLightCal`
+- sysinfo.cpp: CPU 부하(FreeRTOS idle hook), 속도 테스트(Cloudflare 400KB)
+
+## 4. 중요한 설계 결정 / 교훈
+- **프레임버퍼 없음**: 사진 위에 그린 것은 지울 수 없다 → 불투명 밴드(명언·마스코트)를 쓰고 끝나면 사진을 다시 그린다
+- **루트 폴더가 크다(3만 6천 항목)**: SdFat에서 이름으로 파일 찾기가 매우 느리다(항목 하나에 1~1.5초까지 관측). 이름 검색은 피하고, 슬롯(디렉터리 인덱스)을 NVS("cydroot")에 캐시한다. 사진 개수 세기 중 슬롯이 기록되며 이 개수 세기에 30분~1시간 걸릴 수 있다
+- 해결책: 명언 파일은 **`quotes` 폴더 안에** 둔다(폴더 슬롯을 캐시, 폴더 내부는 작아서 즉시 열림). 루트에서는 캐시된 위치만 확인하고 느린 검색은 하지 않는다
+- SD 마운트가 부팅 시 2.5~3.4초 걸려 로고는 그보다 짧게 못 보임
+- 폰트 형식 CYF1: 헤더 "CYF1", lineHeight, ascent, glyphCount, indexOffset; 인덱스 12바이트(code,w,h,xoff,yoff,adv,bitmapOffset); 4비트 알파. `tools/make_font.py`(PIL)로 PC에서 생성(기본 Noto Serif CJK KR, 손글씨 TTF 사용 가능)
+- NVS 네임스페이스: cydshuf(설정), cydwifi, cydmem, cydwx, cydroot. 로그의 `nvs_open failed: NOT_FOUND`는 무해
+- 호스트에서의 문법 검사는 스텁 때문에 오탐이 많다. 실제 빌드 오류만 신뢰할 것
+
+## 5. 진행 상황
+- 완료(사용자가 확인): 슬라이드쇼, 시계·날씨, Night Clock, 추억, Info 2쪽, Quote(quotes 폴더 방식, 사용자 확인 "제대로 모두 작동함")
+- v2.33에서 새로 넣었으나 **아직 보드 검증 전**: 메뉴 재배열, Desk Mascot 신규 4종·6동작·주기, Quote Every, Info "Please wait" 점 애니메이션, 파일명 quote.cpp 변경
+- **미해결**: 조도 센서가 어두운 방(값 250~300)에서도 밝기 98%로 유지됨. `up ... [dark / bright, auto, night]` 로그 또는 Info의 Light 줄 값이 필요(Auto 여부, 저장된 dark/bright 값 확인). 원인 후보: Light Sensor가 Manual이거나 보정값이 맞지 않음
+- 보류/미정: 날씨 효과(비·눈 애니메이션, 검은 배경 화면 우선·사진 위는 읽기 테스트 필요), 폴더 순서 vs 이름 순서 재생, 사진을 하위 폴더로 분리(펌웨어 수정 필요), 손글씨 폰트, ESP32-S3 이식(핀·TFT 설정이 다름)
+
+## 6. 사용자 작업 방식 메모
+- 응답은 한국어, 결과는 zip으로 전달, 간결하게
+- 로그를 붙여 주면 거기서 원인을 읽는다. 시리얼 모니터: `pio device monitor -b 115200` (PowerShell에서는 `;`로 연결)
+- 업로드: `pio run -e cyd28 -t upload` (VS Code PlatformIO 아이콘 사용 가능, 전역 `pio` 명령은 PATH에 없음)
